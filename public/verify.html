@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FitBot — Проверка устройства</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root { --bg:#060907; --bg2:#0d1410; --lime:#b4f82b; --lime2:#a3e635; --muted:#9aa39a; --line:#1a241d; }
+    * { box-sizing: border-box; }
+    body {
+      margin:0; min-height:100vh; color:#eef5ea; font-family: Inter, Arial, sans-serif;
+      background: radial-gradient(800px 400px at 80% -10%, rgba(180,248,43,.18), transparent 60%),
+                  linear-gradient(180deg, var(--bg), var(--bg2));
+      display:flex; align-items:center; justify-content:center; padding:24px;
+    }
+    .card {
+      width:min(520px, 100%); background:rgba(17,24,20,.92); border:1px solid #26352a;
+      border-radius:20px; padding:28px; box-shadow:0 0 0 1px rgba(180,248,43,.08), 0 20px 60px rgba(0,0,0,.45);
+    }
+    .badge { display:inline-block; color:#0b120d; background:var(--lime); font-weight:800; font-size:12px; padding:6px 10px; border-radius:999px; letter-spacing:.08em; }
+    h1 { margin:14px 0 10px; font-size:28px; line-height:1.1; }
+    p { margin:0; color:#d7e2d4; line-height:1.5; }
+    .muted { color:var(--muted); font-size:13px; margin-top:14px; }
+    .status { margin-top:18px; padding:14px 16px; border-radius:12px; background:#0a100d; border:1px solid #223127; color:var(--lime2); font-weight:700; }
+    .status.err { color:#ff8b8b; border-color:#4a2323; }
+    .bar { margin-top:18px; height:4px; background:#132018; border-radius:999px; overflow:hidden; }
+    .bar > i { display:block; height:100%; width:35%; background:linear-gradient(90deg, transparent, var(--lime), transparent); animation:run 1.2s linear infinite; }
+    @keyframes run { from { transform:translateX(-120%);} to { transform:translateX(320%);} }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">FITBOT PRO // SECURITY</div>
+    <h1>Подтверждение устройства</h1>
+    <p>Проверяем устройство, чтобы активировать бесплатный триал. Это займёт пару секунд.</p>
+    <div class="status" id="status">Подготовка проверки...</div>
+    <div class="bar" id="bar"><i></i></div>
+    <div class="muted">Мы не передаём личные файлы. Используется технический отпечаток устройства для защиты от злоупотреблений.</div>
+  </div>
+<script>
+(function(){
+  const tg = window.Telegram && window.Telegram.WebApp;
+  try { tg && tg.ready(); tg && tg.expand(); } catch(e) {}
+
+  const statusEl = document.getElementById('status');
+  const bar = document.getElementById('bar');
+  function setStatus(text, err){ statusEl.textContent = text; statusEl.className = 'status' + (err ? ' err' : ''); if(err) bar.style.display='none'; }
+
+  function getOrCreateDeviceUid(){
+    const k = 'fitbot_device_uid_v1';
+    let v = localStorage.getItem(k);
+    if (!v) {
+      v = (crypto.randomUUID ? crypto.randomUUID() : (String(Date.now()) + '-' + Math.random().toString(16).slice(2))) + '-' + Math.random().toString(16).slice(2);
+      localStorage.setItem(k, v);
+    }
+    return v;
+  }
+
+  function getWebglInfo(){
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+      if (!gl) return {vendor:'no-webgl', renderer:'no-webgl'};
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const vendor = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+      const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+      return { vendor: String(vendor||''), renderer: String(renderer||'') };
+    } catch(e) { return {vendor:'err', renderer:'err'}; }
+  }
+
+  function getCanvasFingerprint(){
+    try {
+      const c = document.createElement('canvas');
+      c.width = 220; c.height = 60;
+      const ctx = c.getContext('2d');
+      ctx.textBaseline = 'top';
+      ctx.font = "16px 'Arial'";
+      ctx.fillStyle = '#111814';
+      ctx.fillRect(0,0,220,60);
+      ctx.fillStyle = '#b4f82b';
+      ctx.fillText('FitBot::verify::' + navigator.platform, 2, 2);
+      ctx.strokeStyle = '#a3e635';
+      ctx.strokeRect(5, 25, 120, 20);
+      return c.toDataURL();
+    } catch(e) { return 'canvas_err'; }
+  }
+
+  async function sha256Hex(str){
+    const bytes = new TextEncoder().encode(str);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  }
+
+  async function run(){
+    try {
+      const initData = (tg && tg.initData) ? tg.initData : '';
+      if (!initData) {
+        setStatus('Откройте эту страницу из Telegram-бота.', true);
+        return;
+      }
+      setStatus('Собираем отпечаток устройства...');
+      const webgl = getWebglInfo();
+      const payload = {
+        v: 1,
+        deviceUid: getOrCreateDeviceUid(),
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+        tzOffset: new Date().getTimezoneOffset(),
+        platform: navigator.platform || '',
+        ua: navigator.userAgent || '',
+        lang: navigator.language || '',
+        langs: (navigator.languages||[]).join(','),
+        screen: [screen.width, screen.height, screen.colorDepth, window.devicePixelRatio || 1].join('x'),
+        hw: navigator.hardwareConcurrency || 0,
+        mem: navigator.deviceMemory || 0,
+        touch: navigator.maxTouchPoints || 0,
+        webglVendor: webgl.vendor,
+        webglRenderer: webgl.renderer,
+        canvas: getCanvasFingerprint()
+      };
+      const deviceHash = await sha256Hex(JSON.stringify(payload));
+
+      setStatus('Подтверждаем устройство...');
+      const resp = await fetch('/api/verify-device', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData, deviceHash, meta: { platform: payload.platform, tz: payload.tz } })
+      });
+      const data = await resp.json().catch(()=>({}));
+      if (!resp.ok || !data.ok) {
+        setStatus('Не удалось подтвердить устройство. Попробуйте ещё раз из бота.', true);
+        return;
+      }
+
+      setStatus(data.duplicate ? 'Проверка завершена. Триал на этом устройстве уже использован.' : 'Устройство подтверждено! Триал активирован.');
+      bar.style.display = 'none';
+      setTimeout(() => { try { tg && tg.close(); } catch(e) {} }, 900);
+    } catch (e) {
+      setStatus('Ошибка проверки. Попробуйте ещё раз.', true);
+    }
+  }
+
+  run();
+})();
+</script>
+</body>
+</html>

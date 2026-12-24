@@ -1,0 +1,15 @@
+{
+  "regions": ["fra1"],
+  "crons": [
+    {
+      "path": "/api/cron",
+      "schedule": "30 16 * * *"
+    }
+  ],
+  "installCommand": "npm install && npm install --prefix webapp",
+  "buildCommand": "npm run build --prefix webapp",
+  "outputDirectory": "webapp/dist",
+  "rewrites": [
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
+}
